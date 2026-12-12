@@ -1,0 +1,269 @@
+openapi: 3.1.0
+info:
+  title: Metalinear Studio Backend Protocol
+  version: 0.1.0-draft.1
+  license: {name: Apache License 2.0, identifier: Apache-2.0}
+  description: >
+    Implementer draft. The discovery operation is rooted at the selected origin.
+    All other paths are relative to the advertised basePath of the selected version.
+    See SPECIFICATION.md for execution, compatibility and security requirements.
+servers:
+  - url: https://backend.example/protocol/draft1
+security:
+  - backendToken: []
+paths:
+  /.well-known/metalinear-studio:
+    servers: [{url: 'https://backend.example'}]
+    get:
+      operationId: discoverBackend
+      security: []
+      responses:
+        '200':
+          description: Public list of exact versions and how to connect
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Discovery'}
+  /nodes:
+    get:
+      operationId: listNodeDefinitions
+      responses:
+        '200':
+          description: Complete catalogue visible to this principal for this API version
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [nodes]
+                properties:
+                  nodes: {type: array, items: {$ref: '#/components/schemas/Node'}}
+        default: {$ref: '#/components/responses/Error'}
+  /assets:
+    post:
+      operationId: uploadAsset
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {}
+          text/plain:
+            schema: {}
+          'image/*':
+            schema: {}
+          'audio/*':
+            schema: {}
+          'video/*':
+            schema: {}
+      responses:
+        '201':
+          description: Stored bytes and their digest
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Asset'}
+        default: {$ref: '#/components/responses/Error'}
+  /assets/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: downloadAsset
+      responses:
+        '200':
+          description: Exact asset bytes with original media type in Content-Type
+          content:
+            '*/*':
+              schema: {}
+        default: {$ref: '#/components/responses/Error'}
+  /jobs:
+    post:
+      operationId: submitJob
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Submit'}
+      responses:
+        '201':
+          description: First accepted submission
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Job'}
+        '200':
+          description: Replay of an accepted submission
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Job'}
+        default: {$ref: '#/components/responses/Error'}
+  /jobs/{id}:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    get:
+      operationId: readJob
+      responses:
+        '200':
+          description: Status and all ordered outputs when successful
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Job'}
+        default: {$ref: '#/components/responses/Error'}
+  /jobs/{id}/cancel:
+    parameters: [{$ref: '#/components/parameters/Id'}]
+    post:
+      operationId: requestCancellation
+      responses:
+        '200':
+          description: Current state after the cancellation request
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Job'}
+        default: {$ref: '#/components/responses/Error'}
+components:
+  securitySchemes:
+    backendToken:
+      type: http
+      scheme: bearer
+      description: A backend-issued API key or an OAuth access token for this backend.
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: {$ref: '#/components/schemas/Id'}
+  responses:
+    Error:
+      description: Machine-readable error. Status and code mappings are in the specification.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+  schemas:
+    Id: {type: string, pattern: '^[A-Za-z0-9_-]{1,128}$'}
+    Key: {type: string, pattern: '^[a-z][a-z0-9_]{0,63}$'}
+    NodeId: {type: string, pattern: '^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$'}
+    Version: {type: string, pattern: '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-draft\.[1-9][0-9]*)?$'}
+    Discovery:
+      type: object
+      required: [protocol, versions]
+      properties:
+        protocol: {const: metalinear-studio}
+        versions:
+          type: array
+          minItems: 1
+          items: {$ref: '#/components/schemas/Offering'}
+    Offering:
+      type: object
+      required: [version, status, basePath, auth, capabilities]
+      properties:
+        version: {$ref: '#/components/schemas/Version'}
+        status: {enum: [draft, stable, deprecated]}
+        basePath: {type: string, pattern: '^(/[A-Za-z0-9_-]+)+$'}
+        auth: {$ref: '#/components/schemas/Auth'}
+        capabilities: {type: array, uniqueItems: true, items: {type: string, minLength: 1}}
+        sunsetAt: {type: string, format: date-time}
+      if: {properties: {status: {const: deprecated}}}
+      then: {required: [sunsetAt]}
+    Auth:
+      oneOf:
+        - type: object
+          required: [method]
+          properties: {method: {const: bearer-key}}
+        - type: object
+          required: [method, issuer, clientId, scopes]
+          properties:
+            method: {const: oidc-pkce}
+            issuer: {type: string, format: uri, pattern: '^https://'}
+            clientId: {type: string, minLength: 1}
+            scopes: {type: array, uniqueItems: true, contains: {const: openid}, items: {type: string, minLength: 1}}
+            resource: {type: string, format: uri}
+    Kind: {enum: [text, number, integer, boolean, asset.text, asset.image, asset.audio, asset.video]}
+    Port:
+      type: object
+      required: [id, title, kind, many, required]
+      properties:
+        id: {$ref: '#/components/schemas/Key'}
+        title: {type: string, minLength: 1}
+        kind: {$ref: '#/components/schemas/Kind'}
+        many: {type: boolean}
+        required: {type: boolean}
+    Parameter:
+      type: object
+      required: [id, title, kind, required]
+      properties:
+        id: {$ref: '#/components/schemas/Key'}
+        title: {type: string, minLength: 1}
+        kind: {enum: [text, number, integer, boolean]}
+        required: {type: boolean}
+        default: {$ref: '#/components/schemas/Scalar'}
+        choices: {type: array, minItems: 1, uniqueItems: true, items: {$ref: '#/components/schemas/Scalar'}}
+        control: {type: string}
+    Node:
+      type: object
+      required: [id, revision, title, inputs, outputs, parameters, cost, generative]
+      properties:
+        id: {$ref: '#/components/schemas/NodeId'}
+        revision: {$ref: '#/components/schemas/Version'}
+        title: {type: string, minLength: 1}
+        inputs: {type: array, items: {$ref: '#/components/schemas/Port'}}
+        outputs: {type: array, minItems: 1, items: {$ref: '#/components/schemas/Port'}}
+        parameters: {type: array, items: {$ref: '#/components/schemas/Parameter'}}
+        cost: {enum: [free, metered]}
+        generative: {type: boolean}
+        modelRevision: {type: string, minLength: 1}
+        requiredCapabilities: {type: array, uniqueItems: true, items: {type: string, minLength: 1}}
+    Scalar: {type: [string, number, boolean]}
+    AssetRef:
+      type: object
+      required: [assetId]
+      additionalProperties: false
+      properties: {assetId: {$ref: '#/components/schemas/Id'}}
+    Atom:
+      oneOf: [{$ref: '#/components/schemas/Scalar'}, {$ref: '#/components/schemas/AssetRef'}]
+    Values:
+      type: object
+      propertyNames: {$ref: '#/components/schemas/Key'}
+      additionalProperties:
+        oneOf:
+          - {$ref: '#/components/schemas/Atom'}
+          - {type: array, items: {$ref: '#/components/schemas/Atom'}}
+    Asset:
+      type: object
+      required: [id, mediaType, bytes, sha256, expiresAt]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        mediaType: {type: string, pattern: '^[a-z0-9.+-]+/[a-z0-9.+-]+$'}
+        bytes: {type: integer, minimum: 0}
+        sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        expiresAt: {type: string, format: date-time}
+    Submit:
+      type: object
+      required: [nodeId, revision, inputs, parameters, maxCredits]
+      additionalProperties: false
+      properties:
+        nodeId: {$ref: '#/components/schemas/NodeId'}
+        revision: {$ref: '#/components/schemas/Version'}
+        inputs: {$ref: '#/components/schemas/Values'}
+        parameters: {type: object, propertyNames: {$ref: '#/components/schemas/Key'}, additionalProperties: {$ref: '#/components/schemas/Scalar'}}
+        maxCredits: {type: integer, minimum: 0}
+    Job:
+      type: object
+      required: [id, state]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        state: {enum: [queued, running, cancelling, succeeded, failed, cancelled]}
+        outputs: {$ref: '#/components/schemas/Values'}
+        assets: {type: array, items: {$ref: '#/components/schemas/Asset'}}
+        error: {$ref: '#/components/schemas/Error'}
+        chargedCredits: {type: integer, minimum: 0}
+      allOf:
+        - if: {properties: {state: {const: succeeded}}}
+          then: {required: [outputs, assets]}
+        - if: {properties: {state: {const: failed}}}
+          then: {required: [error]}
+        - if: {properties: {state: {enum: [succeeded, failed, cancelled]}}}
+          then: {required: [chargedCredits]}
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: {type: string, pattern: '^[a-z][a-z0-9_]*$'}
+        message: {type: string, minLength: 1}
