@@ -7,13 +7,13 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import UUID, uuid4
 
-VERSION = "0.1.0-draft.1"
-BASE = "/local/draft1"
+VERSION = "0.1.0-draft.2"
+BASE = "/local/draft2"
 ECHO = "org.metalinear.conformance.echo"
 
 
 def port(name, kind, many=False):
-    return {"id": name, "title": name.capitalize(), "kind": kind, "many": many, "required": True}
+    return {**({"mediaTypes": ["text/plain"]} if kind == "asset.text" else {}), "id": name, "title": name.capitalize(), "kind": kind, "many": many, "required": True}
 
 
 NODE = {
@@ -22,6 +22,14 @@ NODE = {
     "outputs": [port("label", "text"), port("copies", "asset.text", many=True)],
     "parameters": [{"id": "label", "title": "Label", "kind": "text", "required": False, "default": ""}],
 }
+
+
+def equivalent(left, right):
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(equivalent(left[k], right[k]) for k in left)
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(equivalent(a, b) for a, b in zip(left, right))
+    return isinstance(left, bool) == isinstance(right, bool) and left == right
 
 
 class Problem(Exception):
@@ -54,13 +62,15 @@ class Handler(BaseHTTPRequestHandler):
                 "capabilities": [], "auth": {"method": "bearer-key"},
             }]})
         self.principal = self.headers.get("Authorization")
+        if self.principal == "Bearer fixture-a-rotated":
+            self.principal = "Bearer fixture-a"
         if self.principal not in {"Bearer fixture-a", "Bearer fixture-b"}:
             raise Problem(401, "unauthorized")
         if not self.path.startswith(BASE + "/"):
             raise Problem(404, "not_found")
         route = self.path[len(BASE):]
         if self.command == "GET" and route == "/nodes":
-            return self.reply(200, {"nodes": [NODE]})
+            return self.reply(200, {"principalId": "account-" + self.principal[-1], "nodes": [NODE]})
         if self.command == "GET" and route.startswith("/assets/"):
             receipt, payload = self.lookup(self.server.assets, route.split("/")[-1])
             return self.reply(200, payload, receipt["mediaType"])
@@ -101,14 +111,14 @@ class Handler(BaseHTTPRequestHandler):
         replay = self.server.accepted.get(cache_key)
         if replay:
             prior, job = replay
-            if prior != data:
+            if not equivalent(prior, data):
                 raise Problem(409, "idempotency_conflict")
             return 200, job
         if not isinstance(data, dict) or set(data) != {"nodeId", "revision", "inputs", "parameters", "maxCredits"}:
             raise Problem(422, "invalid_input")
         if (data["nodeId"], data["revision"]) != (ECHO, "1.0.0"):
             raise Problem(422, "node_unavailable")
-        if type(data["maxCredits"]) is not int or data["maxCredits"] < 0:
+        if type(data["maxCredits"]) not in (float, int) or not 0 <= data["maxCredits"] <= 999999999 or data["maxCredits"] % 1:
             raise Problem(422, "invalid_input")
         inputs, params = data["inputs"], data["parameters"]
         if not isinstance(inputs, dict) or set(inputs) != {"source"} or not isinstance(params, dict):
@@ -120,9 +130,13 @@ class Handler(BaseHTTPRequestHandler):
         label = params.get("label", "")
         if not isinstance(label, str) or set(params) - {"label"}:
             raise Problem(422, "invalid_input")
-        receipt = self.store_asset(payload)
-        job = {"id": uuid4().hex, "state": "succeeded", "chargedCredits": 0,
-               "assets": [receipt], "outputs": {"copies": [{"assetId": receipt["id"]}] * 2, "label": label}}
+        if label == "__studio_fail__":
+            job = {"id": uuid4().hex, "state": "failed", "chargedCredits": 0,
+                   "error": {"code": "fixture_failed", "message": "Simulated provider rejection."}}
+        else:
+            receipt = self.store_asset(payload)
+            job = {"id": uuid4().hex, "state": "succeeded", "chargedCredits": 0,
+                   "assets": [receipt], "outputs": {"copies": [{"assetId": receipt["id"]}] * 2, "label": label}}
         self.server.jobs[(self.principal, job["id"])] = job
         self.server.accepted[cache_key] = (data, job)
         return 201, job
