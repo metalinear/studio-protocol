@@ -4,6 +4,8 @@ Implementer preview **0.1.0-draft.1** · 12 December 2026. This draft describes 
 
 Read the [protocol](SPECIFICATION.md) and [OpenAPI 3.1 contract](openapi.yaml). The [developer page](https://metalinear.ai/help/studio-protocol) carries the draft and its downloads. Follow the [worked HTTP example](EXAMPLE.md). File interoperability questions against the exact version in [GitHub Issues](https://github.com/metalinear/studio-protocol/issues).
 
+Track implementation and release in the [five-milestone checklist](ROADMAP.md).
+
 ## Run the suite
 
 Use Python 3.10 or newer. From the unpacked release or repository root:
